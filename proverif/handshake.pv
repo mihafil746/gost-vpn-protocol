@@ -1,0 +1,105 @@
+(*
+  Упрощённая модель IK-рукопожатия для ProVerif
+*)
+
+(* ---- типы ---- *)
+
+type point.
+type scalar.
+type key.
+
+free c: channel.
+
+(* ---- преобразования типов ---- *)
+
+fun pk2bs(point): bitstring.
+fun bs2pk(bitstring): point.
+
+(* ---- криптография ---- *)
+
+fun gpub(scalar): point.
+
+fun gdh(scalar, point): key.
+equation forall a: scalar, b: scalar;
+  gdh(a, gpub(b)) = gdh(b, gpub(a)).
+
+fun kdf2(key, key): key.
+
+fun aenc(key, bitstring): bitstring.
+fun adec(key, bitstring): bitstring.
+
+reduc forall k:key, m:bitstring;
+  adec(k, aenc(k,m)) = m.
+
+(* ---- данные ---- *)
+
+free transcript: bitstring [private].
+free empty: bitstring.
+
+(* ---- события ---- *)
+
+event initDone(point, point, key).
+event respDone(point, point, key).
+
+query attacker(transcript).
+
+query si:point, sr:point, k:key;
+  inj-event(respDone(si,sr,k))
+    ==> inj-event(initDone(si,sr,k)).
+
+(* ---- инициатор ---- *)
+
+let initiator(si:scalar, Sr:point) =
+  new e:scalar;
+
+  let es = gdh(e, Sr) in
+  let ck1 = kdf2(es, es) in
+
+  out(c, (gpub(e), aenc(ck1, pk2bs(gpub(si)))));
+
+  in(c, (Re:point, conf:bitstring));
+
+  let ee = gdh(e, Re) in
+  let se = gdh(si, Re) in
+
+  let kt = kdf2(kdf2(ck1, ee), se) in
+
+  event initDone(gpub(si), Sr, kt);
+
+  out(c, aenc(kt, transcript)).
+
+(* ---- ответчик ---- *)
+
+let responder(sr:scalar) =
+
+  in(c, (Ei:point, encS:bitstring));
+
+  let es = gdh(sr, Ei) in
+  let ck1 = kdf2(es, es) in
+
+  let Si_bs = adec(ck1, encS) in
+  let Si = bs2pk(Si_bs) in
+
+  new er:scalar;
+
+  let ee = gdh(er, Ei) in
+  let se = gdh(sr, Ei) in
+
+  let kt = kdf2(kdf2(ck1, ee), se) in
+
+  event respDone(Si, gpub(sr), kt);
+
+  out(c, (gpub(er), aenc(kt, empty))).
+
+(* ---- система ---- *)
+
+process
+  new si:scalar;
+  new sr:scalar;
+
+  out(c, gpub(si));
+  out(c, gpub(sr));
+
+  (initiator(si, gpub(sr))
+   |
+   responder(sr))
